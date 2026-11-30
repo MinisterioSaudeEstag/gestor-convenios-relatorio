@@ -2,6 +2,7 @@
   "name": "agente-kora",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "dependencies": {
     "@base44/sdk": "^0.8.61",
     "@google/genai": "^3.6.1",
@@ -35,8 +36,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint .",
-    "server": "node server/index.js",
-    "type": "module"
+    "server": "node server/index.js"
   },
   "eslintConfig": {
     "extends": [
