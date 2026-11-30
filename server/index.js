@@ -10,7 +10,11 @@ const { Pool } = pkg;
 const app = express();
 const port = process.env.PORT || 3001;
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+let aiClient = null;
+function getAI() {
+  if (!aiClient) aiClient = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  return aiClient;
+}
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
@@ -105,7 +109,7 @@ app.get('/api/health', async (req, res) => {
 app.get('/api/gemini-models', async (req, res) => {
   try {
     const modelos = [];
-    for await (const model of await ai.models.list()) {
+    for await (const model of await getAI().models.list()) {
       modelos.push({
         name: model.name,
         displayName: model.displayName,
@@ -377,7 +381,7 @@ Regras obrigatórias:
 
     for (let tentativa = 1; tentativa <= maxTentativas; tentativa++) {
       try {
-        response = await ai.models.generateContent({
+        response = await getAI().models.generateContent({
           model: modelo,
           contents: parts,
           config: {
