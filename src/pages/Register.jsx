@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { User, Mail, Lock, UserPlus, Loader2, FileCheck2 } from "lucide-react";
+import { User, Mail, Lock, UserPlus, Loader2 } from "lucide-react";
 import LogoMarca from "@/components/LogoMarca";
+import { registrar, logout } from "@/services/api";
 
 const DOMINIOS_PERMITIDOS = ["@saude.gov.br", "@outlook.com"];
 
@@ -34,38 +35,25 @@ export default function RegisterPage() {
       return;
     }
 
-    if (password.length < 6) {
-      setErro("A senha deve ter pelo menos 6 caracteres.");
+    if (password.length < 8) {
+      setErro("A senha deve ter pelo menos 8 caracteres.");
       return;
     }
 
     setLoading(true);
 
     try {
-      const apiBase = import.meta.env.VITE_API_URL || "";
-      const response = await fetch(`${apiBase}/api/auth/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: emailLimpo,
-          password,
-          full_name: nomeLimpo,
-          role: "employee",
-        }),
-      });
+      await registrar({ full_name: nomeLimpo, email: emailLimpo, password });
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Erro ao criar conta.");
-      }
+      logout();
 
       setSucesso("Conta criada com sucesso! Redirecionando para o login...");
       setTimeout(() => {
         navigate("/login");
       }, 1200);
     } catch (err) {
-      setErro(err.message || "Ocorreu um erro ao registrar.");
+      const detalhe = err.details?.[0]?.mensagem;
+      setErro(detalhe || err.message || "Ocorreu um erro ao registrar.");
     } finally {
       setLoading(false);
     }
@@ -141,11 +129,12 @@ export default function RegisterPage() {
               <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="password"
-                placeholder="Mínimo de 6 caracteres"
+                placeholder="Mínimo de 8 caracteres"
                 className="w-full rounded-lg border border-border bg-background py-2.5 pl-10 pr-4 text-sm text-foreground outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
+                minLength={8}
               />
             </div>
           </div>

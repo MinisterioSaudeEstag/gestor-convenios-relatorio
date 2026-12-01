@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Lock, Mail, LogIn, Loader2, FileCheck2 } from "lucide-react";
+import { Lock, Mail, LogIn, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
 import LogoMarca from "@/components/LogoMarca";
+import { login as apiLogin } from "@/services/api";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -19,23 +20,13 @@ export default function LoginPage() {
     setErro("");
 
     try {
-      const apiBase = import.meta.env.VITE_API_URL || "";
-      const response = await fetch(`${apiBase}/api/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
+      const { user } = await apiLogin(email.trim().toLowerCase(), password);
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Erro ao autenticar.");
-      }
-
-      login(data.user);
+      login(user); 
       navigate("/");
     } catch (err) {
-      setErro(err.message || "Ocorreu um erro inesperado ao entrar.");
+      const detalhe = err.details?.[0]?.mensagem;
+      setErro(detalhe || err.message || "Ocorreu um erro inesperado ao entrar.");
     } finally {
       setLoading(false);
     }
@@ -43,16 +34,16 @@ export default function LoginPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-muted/40 px-4">
-  <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 shadow-sm">
-    <div className="mb-8 flex flex-col items-center text-center">
-      <LogoMarca size="lg" className="mb-4" />
-      <h1 className="text-xl font-bold tracking-tight text-foreground">
-        Convênios MS · Relatórios
-      </h1>
-      <p className="mt-1.5 text-sm text-muted-foreground">
-        Entre com seu e-mail institucional para acessar o sistema
-      </p>
-    </div>
+      <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 shadow-sm">
+        <div className="mb-8 flex flex-col items-center text-center">
+          <LogoMarca size="lg" className="mb-4" />
+          <h1 className="text-xl font-bold tracking-tight text-foreground">
+            Convênios MS · Relatórios
+          </h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            Entre com seu e-mail institucional para acessar o sistema
+          </p>
+        </div>
 
         <div className="space-y-6">
           {erro && (

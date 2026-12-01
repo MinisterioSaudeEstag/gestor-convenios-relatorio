@@ -1,30 +1,40 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import pkg from 'pg';
-import dotenv from 'dotenv';
-import { GoogleGenAI } from '@google/genai';
 import bcrypt from 'bcryptjs';
+import { GoogleGenAI } from '@google/genai';
 
-dotenv.config();
+import { env } from './config/env.js';
+import { AppError } from './utils/AppError.js';
+import { authenticate, authorize, signToken } from './middlewares/auth.js';
+import { validate } from './middlewares/validate.js';
+import { apiLimiter, authLimiter, iaLimiter } from './middlewares/rateLimit.js';
+import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
+import {
+  idParams,
+  registerSchema,
+  loginSchema,
+  criarConvenioBody,
+  atualizarConvenioBody,
+  criarDocumentoBody,
+  listarSugestoesQuery,
+  criarSugestaoBody,
+  atualizarSugestaoBody,
+  analisarBody,
+} from './schemas/index.js';
 
 const { Pool } = pkg;
 const app = express();
-const port = process.env.PORT || 3001;
-
-let aiClient = null;
-function getAI() {
-  if (!aiClient) aiClient = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  return aiClient;
-}
 
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
   max: 3,
 });
 
-app.use(cors());
-app.use(express.json({ limit: '25mb' }));
+let aiClient = null;
+const getAI = () => (aiClient ??= new GoogleGenAI({ apiKey: env.GEMINI_API_KEY }));
 
 const CHAVES_DADOS = [
   'numero',
@@ -45,221 +55,200 @@ const CHAVES_DADOS = [
 ];
 
 let cachedConveniosColumns = null;
-
 async function getConveniosValidColumns() {
-  if (cachedConveniosColumns) {
-    return cachedConveniosColumns;
-  }
-  const colsRes = await pool.query(
+  if (cachedConveniosColumns) return cachedConveniosColumns;
+  const r = await pool.query(
     `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'convenios'`
   );
   cachedConveniosColumns = new Set(
-    colsRes.rows
-      .map((r) => r.column_name)
-      .filter((col) => !['id', 'criado_em', 'atualizado_em'].includes(col))
+    r.rows
+      .map((x) => x.column_name)
+      .filter((c) => !['id', 'criado_em', 'atualizado_em'].includes(c))
   );
   return cachedConveniosColumns;
 }
 
-app.post('/api/auth/register', async (req, res) => {
-  const { email, password, full_name, role } = req.body;
-  try {
-    if (!email || !password || !full_name) {
-      return res.status(400).json({ error: 'Preencha nome, e-mail e senha.' });
+const DUMMY_HASH = bcrypt.hashSync('senha-falsa-para-tempo-constante', 10);
+const publicUser = (u) => ({ id: u.id, email: u.email, full_name: u.nome, role: u.role });
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+app.set('trust proxy', 1); 
+app.use(helmet());
+app.use(
+  cors((req, cb) => {
+    const origin = req.headers.origin;
+    let permitido = !origin;
+
+    if (origin) {
+      try {
+        permitido =
+          new URL(origin).host === req.headers.host ||
+          env.CORS_ORIGINS.includes(origin) ||
+          (!env.isProd && /^http:\/\/localhost:\d+$/.test(origin));
+      } catch {
+        permitido = false;
+      }
     }
 
-    const check = await pool.query('SELECT id FROM usuarios WHERE email = $1', [email]);
-    if (check.rows.length > 0) {
-      return res.status(400).json({ error: 'E-mail já cadastrado no sistema.' });
-    }
-
-    const senhaHash = await bcrypt.hash(password, 10);
-
-    const { rows } = await pool.query(
-      `INSERT INTO usuarios (email, nome, senha_hash, role)
-       VALUES ($1, $2, $3, $4)
-       RETURNING id, email, nome, role;`,
-      [email, full_name, senhaHash, role || 'employee']
-    );
-
-    const u = rows[0];
-    res.status(201).json({
-      success: true,
-      user: { id: u.id, email: u.email, full_name: u.nome, role: u.role },
+    cb(null, {
+      origin: permitido,
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
+      maxAge: 600,
     });
-  } catch (err) {
-    console.error('Erro no cadastro:', err);
-    res.status(500).json({ error: 'Erro ao criar conta.' });
-  }
-});
+  })
+);
 
-app.post('/api/auth/login', async (req, res) => {
-  const { email, password } = req.body;
-  try {
-    const { rows } = await pool.query('SELECT * FROM usuarios WHERE email = $1', [email]);
-    const user = rows[0];
-
-    if (!user || !(await bcrypt.compare(password || '', user.senha_hash))) {
-      return res.status(401).json({ error: 'E-mail ou senha inválidos.' });
-    }
-
-    res.json({
-      success: true,
-      user: { id: user.id, email: user.email, full_name: user.nome, role: user.role },
-    });
-  } catch (err) {
-    console.error('Erro no login:', err);
-    res.status(500).json({ error: 'Erro ao fazer login.' });
-  }
-});
+app.use('/api', apiLimiter);
+app.use(express.json({ limit: env.BODY_LIMIT }));
 
 app.get('/api/health', async (req, res) => {
-  try {
-    const result = await pool.query('SELECT NOW()');
-    res.json({ status: 'Conectado ao NeonDB com sucesso!', timestamp: result.rows[0].now });
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: 'Erro ao conectar ao banco de dados' });
-  }
+  await pool.query('SELECT 1');
+  res.json({ status: 'ok' });
 });
 
-app.get('/api/gemini-models', async (req, res) => {
-  try {
-    const modelos = [];
-    for await (const model of await getAI().models.list()) {
-      modelos.push({
-        name: model.name,
-        displayName: model.displayName,
-        supportedActions: model.supportedActions,
-      });
+app.post('/api/auth/register', authLimiter, validate({ body: registerSchema }), async (req, res) => {
+  const { email, password, full_name } = req.body;
+
+  if (env.ALLOWED_EMAIL_DOMAINS.length) {
+    const dominio = email.split('@')[1];
+    if (!env.ALLOWED_EMAIL_DOMAINS.includes(dominio)) {
+      throw AppError.forbidden('Cadastro permitido apenas para e-mails institucionais.');
     }
-    res.json(modelos);
-  } catch (err) {
-    console.error('Erro ao listar modelos Gemini:', err);
-    res.status(500).json({ error: err.message });
   }
+
+  const existe = await pool.query('SELECT id FROM usuarios WHERE email = $1', [email]);
+  if (existe.rows.length) throw AppError.conflict('E-mail já cadastrado no sistema.');
+
+  const senhaHash = await bcrypt.hash(password, 10);
+
+  const { rows } = await pool.query(
+    `INSERT INTO usuarios (email, nome, senha_hash, role)
+     VALUES ($1, $2, $3, 'employee') RETURNING id, email, nome, role`,
+    [email, full_name, senhaHash]
+  );
+
+  const user = rows[0];
+  res.status(201).json({ success: true, token: signToken(user), user: publicUser(user) });
+});
+
+app.post('/api/auth/login', authLimiter, validate({ body: loginSchema }), async (req, res) => {
+  const { email, password } = req.body;
+  const { rows } = await pool.query('SELECT * FROM usuarios WHERE email = $1', [email]);
+  const user = rows[0];
+
+  const ok = await bcrypt.compare(password, user?.senha_hash ?? DUMMY_HASH);
+  if (!user || !ok) throw AppError.unauthorized('E-mail ou senha inválidos.');
+
+  res.json({ success: true, token: signToken(user), user: publicUser(user) });
+});
+
+app.use('/api', authenticate);
+
+app.get('/api/auth/me', async (req, res) => {
+  const { rows } = await pool.query('SELECT id, email, nome, role FROM usuarios WHERE id = $1', [
+    req.user.id,
+  ]);
+  if (!rows.length) throw AppError.unauthorized('Usuário não existe mais.');
+  res.json({ user: publicUser(rows[0]) });
+});
+
+app.get('/api/gemini-models', authorize('admin'), async (req, res) => {
+  const modelos = [];
+  for await (const m of await getAI().models.list()) {
+    modelos.push({
+      name: m.name,
+      displayName: m.displayName,
+      supportedActions: m.supportedActions,
+    });
+  }
+  res.json(modelos);
 });
 
 app.get('/api/convenios', async (req, res) => {
-  try {
-    const { rows } = await pool.query('SELECT * FROM convenios ORDER BY criado_em DESC');
-    res.json(rows);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  const { rows } = await pool.query('SELECT * FROM convenios ORDER BY criado_em DESC');
+  res.json(rows);
 });
 
-app.post('/api/convenios', async (req, res) => {
-  const {
-    numero_convenio,
-    objeto,
-    orgao_concedente,
-    convenente,
-    valor_global,
-    valor_repasse,
-    valor_contrapartida,
-  } = req.body;
-  try {
-    const query = `
-      INSERT INTO convenios (numero_convenio, objeto, orgao_concedente, convenente, valor_global, valor_repasse, valor_contrapartida)
-      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *;
-    `;
-    const values = [
-      numero_convenio,
-      objeto,
-      orgao_concedente,
-      convenente,
-      valor_global,
-      valor_repasse,
-      valor_contrapartida || 0,
-    ];
-    const { rows } = await pool.query(query, values);
-    res.status(201).json(rows[0]);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+app.post('/api/convenios', validate({ body: criarConvenioBody }), async (req, res) => {
+  const b = req.body;
+  const { rows } = await pool.query(
+    `INSERT INTO convenios (numero_convenio, objeto, orgao_concedente, convenente, valor_global, valor_repasse, valor_contrapartida)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [
+      b.numero_convenio,
+      b.objeto,
+      b.orgao_concedente,
+      b.convenente,
+      b.valor_global,
+      b.valor_repasse,
+      b.valor_contrapartida,
+    ]
+  );
+  res.status(201).json(rows[0]);
 });
 
-app.put('/api/convenios/:id', async (req, res) => {
-  const { id } = req.params;
-  const fields = req.body || {};
-  try {
-    const colunasValidas = await getConveniosValidColumns();
-    const keys = Object.keys(fields).filter((key) => colunasValidas.has(key));
-    if (keys.length === 0) {
-      return res.status(400).json({ error: 'Nenhum campo válido fornecido para atualização.' });
-    }
+app.put(
+  '/api/convenios/:id',
+  validate({ params: idParams, body: atualizarConvenioBody }),
+  async (req, res) => {
+    const fields = req.body;
+    const validas = await getConveniosValidColumns();
+    const keys = Object.keys(fields).filter((k) => validas.has(k));
+    if (!keys.length) throw AppError.badRequest('Nenhum campo válido fornecido para atualização.');
 
-    const setQuery = keys.map((key, index) => `${key} = $${index + 1}`).join(', ');
-    const values = keys.map((key) => {
-      const val = fields[key];
-      return typeof val === 'object' && val !== null ? JSON.stringify(val) : val;
+    const setQuery = keys.map((k, i) => `"${k}" = $${i + 1}`).join(', ');
+    const values = keys.map((k) => {
+      const v = fields[k];
+      return typeof v === 'object' && v !== null ? JSON.stringify(v) : v;
     });
+    values.push(req.params.id);
 
-    values.push(id);
-    const query = `UPDATE convenios SET ${setQuery}, atualizado_em = CURRENT_TIMESTAMP WHERE id = $${values.length} RETURNING *;`;
-
-    const { rows } = await pool.query(query, values);
-    if (rows.length === 0) {
-      return res.status(404).json({ error: 'Convênio não encontrado.' });
-    }
+    const { rows } = await pool.query(
+      `UPDATE convenios SET ${setQuery}, atualizado_em = CURRENT_TIMESTAMP WHERE id = $${values.length} RETURNING *`,
+      values
+    );
+    if (!rows.length) throw AppError.notFound('Convênio não encontrado.');
     res.json(rows[0]);
-  } catch (err) {
-    console.error('Erro ao atualizar convênio:', err);
-    res.status(500).json({ error: err.message });
   }
+);
+
+app.delete('/api/convenios/:id', validate({ params: idParams }), async (req, res) => {
+  const { rowCount } = await pool.query('DELETE FROM convenios WHERE id = $1', [req.params.id]);
+  if (!rowCount) throw AppError.notFound('Convênio não encontrado.');
+  res.json({ success: true, message: 'Convênio excluído com sucesso.' });
 });
 
-app.delete('/api/convenios/:id', async (req, res) => {
-  const { id } = req.params;
-  try {
-    await pool.query('DELETE FROM convenios WHERE id = $1', [id]);
-    res.json({ success: true, message: 'Convênio excluído com sucesso.' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+app.get('/api/convenios/:id/documentos', validate({ params: idParams }), async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM documentos WHERE convenio_id = $1', [
+    req.params.id,
+  ]);
+  res.json(rows);
 });
 
-app.get('/api/convenios/:id/documentos', async (req, res) => {
-  const { id } = req.params;
-  try {
-    const { rows } = await pool.query('SELECT * FROM documentos WHERE convenio_id = $1', [id]);
-    res.json(rows);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/documentos', async (req, res) => {
+app.post('/api/documentos', validate({ body: criarDocumentoBody }), async (req, res) => {
   const { convenio_id, nome, tipo, file_uri, mime, tamanho } = req.body;
-  try {
-    const query = `
-      INSERT INTO documentos (convenio_id, nome, tipo, file_uri, mime, tamanho)
-      VALUES ($1, $2, $3, $4, $5, $6) RETURNING *;
-    `;
-    const { rows } = await pool.query(query, [convenio_id, nome, tipo, file_uri, mime, tamanho]);
-    res.status(201).json(rows[0]);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  const { rows } = await pool.query(
+    `INSERT INTO documentos (convenio_id, nome, tipo, file_uri, mime, tamanho)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [convenio_id, nome, tipo, file_uri, mime, tamanho]
+  );
+  res.status(201).json(rows[0]);
 });
 
-app.delete('/api/documentos/:id', async (req, res) => {
-  const { id } = req.params;
-  try {
-    await pool.query('DELETE FROM documentos WHERE id = $1', [id]);
-    res.json({ success: true, message: 'Documento excluído com sucesso.' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+app.delete('/api/documentos/:id', validate({ params: idParams }), async (req, res) => {
+  const { rowCount } = await pool.query('DELETE FROM documentos WHERE id = $1', [req.params.id]);
+  if (!rowCount) throw AppError.notFound('Documento não encontrado.');
+  res.json({ success: true, message: 'Documento excluído com sucesso.' });
 });
 
-app.get('/api/convenios/:id/sugestoes', async (req, res) => {
-  const { id } = req.params;
-  const { etapa } = req.query;
-  try {
+app.get(
+  '/api/convenios/:id/sugestoes',
+  validate({ params: idParams, query: listarSugestoesQuery }),
+  async (req, res) => {
+    const { etapa } = req.query;
     let query = 'SELECT * FROM sugestoes_ia WHERE convenio_id = $1 AND status = $2';
-    let params = [id, 'pendente'];
+    const params = [req.params.id, 'pendente'];
     if (etapa) {
       query += ' AND etapa = $3';
       params.push(etapa);
@@ -267,63 +256,53 @@ app.get('/api/convenios/:id/sugestoes', async (req, res) => {
     query += ' ORDER BY criado_em DESC';
     const { rows } = await pool.query(query, params);
     res.json(rows);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
   }
-});
+);
 
-app.post('/api/sugestoes', async (req, res) => {
+app.post('/api/sugestoes', validate({ body: criarSugestaoBody }), async (req, res) => {
   const { convenio_id, etapa, dados, status } = req.body;
-  try {
-    const query = `
-      INSERT INTO sugestoes_ia (convenio_id, etapa, dados, status)
-      VALUES ($1, $2, $3, $4) RETURNING *;
-    `;
-    const { rows } = await pool.query(query, [
-      convenio_id,
-      etapa,
-      JSON.stringify(dados),
-      status || 'pendente',
-    ]);
-    res.status(201).json(rows[0]);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  const { rows } = await pool.query(
+    `INSERT INTO sugestoes_ia (convenio_id, etapa, dados, status) VALUES ($1, $2, $3, $4) RETURNING *`,
+    [convenio_id, etapa, JSON.stringify(dados), status || 'pendente']
+  );
+  res.status(201).json(rows[0]);
 });
 
-app.put('/api/sugestoes/:id', async (req, res) => {
-  const { id } = req.params;
-  const { status } = req.body;
-  try {
-    const query = 'UPDATE sugestoes_ia SET status = $1 WHERE id = $2 RETURNING *;';
-    const { rows } = await pool.query(query, [status, id]);
+app.put(
+  '/api/sugestoes/:id',
+  validate({ params: idParams, body: atualizarSugestaoBody }),
+  async (req, res) => {
+    const { rows } = await pool.query(
+      'UPDATE sugestoes_ia SET status = $1 WHERE id = $2 RETURNING *',
+      [req.body.status, req.params.id]
+    );
+    if (!rows.length) throw AppError.notFound('Sugestão não encontrada.');
     res.json(rows[0]);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
   }
-});
+);
 
-app.post('/api/convenios/:id/analisar', async (req, res) => {
-  const { id } = req.params;
-  const { etapa, documentosIds = [], camposEtapa = [] } = req.body;
+app.post(
+  '/api/convenios/:id/analisar',
+  iaLimiter,
+  validate({ params: idParams, body: analisarBody }),
+  async (req, res) => {
+    const { id } = req.params;
+    const { etapa, documentosIds, camposEtapa } = req.body;
 
-  if (!process.env.GEMINI_API_KEY) {
-    return res.status(500).json({
-      error: 'GEMINI_API_KEY não configurada no arquivo .env do servidor.',
-    });
-  }
-
-  try {
-    const convRes = await pool.query('SELECT * FROM convenios WHERE id = $1', [id]);
-    if (convRes.rows.length === 0) {
-      return res.status(404).json({ error: 'Convênio não encontrado.' });
+    if (!env.GEMINI_API_KEY) {
+      throw new AppError('Serviço de IA não configurado no servidor.', 503, {
+        code: 'AI_NOT_CONFIGURED',
+      });
     }
+
+    const convRes = await pool.query('SELECT * FROM convenios WHERE id = $1', [id]);
+    if (!convRes.rows.length) throw AppError.notFound('Convênio não encontrado.');
     const convenio = convRes.rows[0];
 
     let docsQuery = 'SELECT id, nome, tipo, file_uri, mime FROM documentos WHERE convenio_id = $1';
     const docsParams = [id];
-    if (Array.isArray(documentosIds) && documentosIds.length > 0) {
-      docsQuery += ' AND id = ANY($2)';
+    if (documentosIds.length > 0) {
+      docsQuery += ' AND id::text = ANY($2::text[])';
       docsParams.push(documentosIds);
     }
     const docsRes = await pool.query(docsQuery, docsParams);
@@ -376,12 +355,7 @@ Regras obrigatórias:
           const base64Data = match[2];
 
           if (mimeType === 'application/pdf' || mimeType.startsWith('image/')) {
-            parts.push({
-              inlineData: {
-                mimeType,
-                data: base64Data,
-              },
-            });
+            parts.push({ inlineData: { mimeType, data: base64Data } });
           } else if (mimeType.startsWith('text/') || mimeType === 'application/json') {
             const textoDecodificado = Buffer.from(base64Data, 'base64').toString('utf-8');
             parts.push({
@@ -392,7 +366,7 @@ Regras obrigatórias:
       }
     }
 
-    const modelo = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+    const modelo = env.GEMINI_MODEL;
     const maxTentativas = 3;
     let response;
 
@@ -401,28 +375,40 @@ Regras obrigatórias:
         response = await getAI().models.generateContent({
           model: modelo,
           contents: parts,
-          config: {
-            responseMimeType: 'application/json',
-            temperature: 0.2,
-          },
+          config: { responseMimeType: 'application/json', temperature: 0.2 },
         });
         break;
       } catch (apiErr) {
         const status = apiErr?.status || apiErr?.code;
         const temporario = status === 503 || status === 429;
-        if (!temporario || tentativa === maxTentativas) {
-          throw apiErr;
+
+        if (!temporario) throw apiErr;
+
+        if (tentativa === maxTentativas) {
+          throw new AppError(
+            'O modelo do Gemini está com alta demanda. Tente novamente em instantes.',
+            503,
+            { code: 'AI_BUSY' }
+          );
         }
-        const jitter = Math.floor(Math.random() * 500);
-        const esperaMs = tentativa * 2000 + jitter;
+
+        const esperaMs = tentativa * 2000 + Math.floor(Math.random() * 500);
         console.warn(
           `Gemini retornou ${status} no modelo "${modelo}" (tentativa ${tentativa}/${maxTentativas}). Aguardando ${esperaMs}ms...`
         );
-        await new Promise((resolve) => setTimeout(resolve, esperaMs));
+        await sleep(esperaMs);
       }
     }
 
-    const parsed = JSON.parse(response.text || '{}');
+    let parsed;
+    try {
+      parsed = JSON.parse(response.text || '{}');
+    } catch {
+      throw new AppError('A IA retornou uma resposta em formato inválido.', 502, {
+        code: 'AI_BAD_RESPONSE',
+      });
+    }
+
     const payloadSugestao = {
       campos: parsed.campos && typeof parsed.campos === 'object' ? parsed.campos : {},
       confianca: ['alta', 'media', 'baixa'].includes(parsed.confianca) ? parsed.confianca : 'media',
@@ -431,34 +417,21 @@ Regras obrigatórias:
       equipamentos: Array.isArray(parsed.equipamentos) ? parsed.equipamentos : [],
     };
 
-    const insertQuery = `
-      INSERT INTO sugestoes_ia (convenio_id, etapa, dados, status)
-      VALUES ($1, $2, $3, 'pendente')
-      RETURNING *;
-    `;
-    const { rows } = await pool.query(insertQuery, [
-      id,
-      etapa,
-      JSON.stringify(payloadSugestao),
-    ]);
+    const { rows } = await pool.query(
+      `INSERT INTO sugestoes_ia (convenio_id, etapa, dados, status)
+       VALUES ($1, $2, $3, 'pendente') RETURNING *`,
+      [id, etapa, JSON.stringify(payloadSugestao)]
+    );
 
     res.status(201).json(rows[0]);
-  } catch (err) {
-    console.error('Erro na análise com Gemini:', err);
-    const status = err?.status || err?.code;
-    if (status === 503 || status === 429) {
-      return res.status(503).json({
-        error: 'O modelo do Gemini está com alta demanda no momento. Aguarde alguns instantes e tente novamente.',
-      });
-    }
-    res.status(500).json({ error: err.message || 'Falha ao processar análise com Gemini.' });
   }
-});
+);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 if (process.env.VERCEL !== '1') {
-  app.listen(port, () => {
-    console.log(`🚀 Servidor backend rodando na porta ${port}`);
-  });
+  app.listen(env.PORT, () => console.log(`🚀 API rodando na porta ${env.PORT}`));
 }
 
 export default app;
