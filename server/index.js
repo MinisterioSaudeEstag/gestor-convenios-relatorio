@@ -3,6 +3,7 @@ import cors from 'cors';
 import pkg from 'pg';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
+import bcrypt from 'bcryptjs';
 
 dotenv.config();
 
@@ -63,37 +64,52 @@ async function getConveniosValidColumns() {
 app.post('/api/auth/register', async (req, res) => {
   const { email, password, full_name, role } = req.body;
   try {
-    const check = await pool.query('SELECT * FROM usuarios WHERE email = $1', [email]);
+    if (!email || !password || !full_name) {
+      return res.status(400).json({ error: 'Preencha nome, e-mail e senha.' });
+    }
+
+    const check = await pool.query('SELECT id FROM usuarios WHERE email = $1', [email]);
     if (check.rows.length > 0) {
       return res.status(400).json({ error: 'E-mail já cadastrado no sistema.' });
     }
 
-    const query = `
-      INSERT INTO usuarios (email, password, full_name, role)
-      VALUES ($1, $2, $3, $4) RETURNING id, email, full_name, role;
-    `;
+    const senhaHash = await bcrypt.hash(password, 10);
 
-    const { rows } = await pool.query(query, [email, password, full_name, role || 'employee']);
-    res.status(201).json({ success: true, user: rows[0] });
+    const { rows } = await pool.query(
+      `INSERT INTO usuarios (email, nome, senha_hash, role)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, email, nome, role;`,
+      [email, full_name, senhaHash, role || 'employee']
+    );
+
+    const u = rows[0];
+    res.status(201).json({
+      success: true,
+      user: { id: u.id, email: u.email, full_name: u.nome, role: u.role },
+    });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Erro no cadastro:', err);
+    res.status(500).json({ error: 'Erro ao criar conta.' });
   }
 });
 
 app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body;
   try {
-    const { rows } = await pool.query('SELECT * FROM usuarios WHERE email = $1 AND password = $2', [email, password]);
-    if (rows.length === 0) {
+    const { rows } = await pool.query('SELECT * FROM usuarios WHERE email = $1', [email]);
+    const user = rows[0];
+
+    if (!user || !(await bcrypt.compare(password || '', user.senha_hash))) {
       return res.status(401).json({ error: 'E-mail ou senha inválidos.' });
     }
-    const user = rows[0];
+
     res.json({
       success: true,
-      user: { id: user.id, email: user.email, full_name: user.full_name, role: user.role },
+      user: { id: user.id, email: user.email, full_name: user.nome, role: user.role },
     });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    console.error('Erro no login:', err);
+    res.status(500).json({ error: 'Erro ao fazer login.' });
   }
 });
 
