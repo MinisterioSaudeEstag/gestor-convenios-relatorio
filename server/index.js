@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import pkg from 'pg';
 import bcrypt from 'bcryptjs';
 import { GoogleGenAI } from '@google/genai';
+import { relatorioTecnicoBody } from './schemas/relatorioTecnico.js';
 
 import { env } from './config/env.js';
 import { AppError } from './utils/AppError.js';
@@ -144,6 +145,34 @@ app.post('/api/auth/login', authLimiter, validate({ body: loginSchema }), async 
 });
 
 app.use('/api', authenticate);
+
+app.get('/api/convenios/:id/relatorio-tecnico', validate({ params: idParams }), async (req, res) => {
+  const { rows } = await pool.query(
+    'SELECT dados, atualizado_em FROM relatorios_tecnico_fisico WHERE convenio_id = $1',
+    [req.params.id]
+  );
+  res.json(rows[0] ?? { dados: {}, atualizado_em: null });
+});
+ 
+app.put(
+  '/api/convenios/:id/relatorio-tecnico',
+  validate({ params: idParams, body: relatorioTecnicoBody }),
+  async (req, res) => {
+    const conv = await pool.query('SELECT id FROM convenios WHERE id = $1', [req.params.id]);
+    if (!conv.rows.length) throw AppError.notFound('Convênio não encontrado.');
+ 
+    const { rows } = await pool.query(
+      `INSERT INTO relatorios_tecnico_fisico (convenio_id, dados, atualizado_por)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (convenio_id)
+       DO UPDATE SET dados = EXCLUDED.dados, atualizado_por = EXCLUDED.atualizado_por,
+                     atualizado_em = CURRENT_TIMESTAMP
+       RETURNING dados, atualizado_em`,
+      [req.params.id, JSON.stringify(req.body.dados), req.user.id]
+    );
+    res.json(rows[0]);
+  }
+);
 
 app.get('/api/auth/me', async (req, res) => {
   const { rows } = await pool.query('SELECT id, email, nome, role FROM usuarios WHERE id = $1', [

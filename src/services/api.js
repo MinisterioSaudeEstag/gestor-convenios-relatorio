@@ -85,3 +85,6 @@ export const listarSugestoes = (convenioId, etapa) =>
 export const criarSugestao = (dados) => request('/sugestoes', { method: 'POST', body: dados });
 export const atualizarSugestao = (id, status) => request(`/sugestoes/${id}`, { method: 'PUT', body: { status } });
 export const analisarConvenio = (id, dados) => request(`/convenios/${id}/analisar`, { method: 'POST', body: dados });
+
+export const obterRelatorioTecnico = (convenioId) => request(`/convenios/${convenioId}/relatorio-tecnico`);
+export const salvarRelatorioTecnico = (convenioId, dados) => request(`/convenios/${convenioId}/relatorio-tecnico`, { method: 'PUT', body: { dados } });
