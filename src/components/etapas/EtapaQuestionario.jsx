@@ -14,4 +14,4 @@ export default function EtapaQuestionario({ etapa, perguntas, respostas, onRespo
       ))}
     </div>
   );
-}
+} 

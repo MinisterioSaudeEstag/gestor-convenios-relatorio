@@ -248,3 +248,31 @@ export function baixarModeloPlanilha() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(dados), 'Equipamentos');
   XLSX.writeFile(wb, 'modelo_planilha_equipamentos.xlsx');
 }
+
+const r2 = (n) => Math.round(n * 100) / 100;
+const chaveNome = (s) => String(s || '').trim().toLowerCase();
+
+export function paraItensDoSistema(itens = []) {
+  return itens.map((i) => {
+    const adq = i.adquirido ?? 0;
+    const unitPago = adq > 0 ? (i.pago ? r2(i.pago / adq) : i.unitario) : null;
+    return {
+      item: i.objeto,
+      quantidade_aprovada: i.autorizado,
+      valor_unitario_aprovado: i.unitario,
+      quantidade_adquirida: adq,
+      valor_unitario_adquirido: unitPago,
+      fornecedor: '',
+      nota_fiscal: '',
+      data_nf: '',
+    };
+  });
+}
+
+export function mesclarPlanilha(existentes = [], novos = []) {
+  const mapa = new Map(existentes.map((e) => [chaveNome(e.item), e]));
+  return novos.map((n) => {
+    const e = mapa.get(chaveNome(n.item));
+    return e ? { ...n, fornecedor: e.fornecedor || '', nota_fiscal: e.nota_fiscal || '', data_nf: e.data_nf || '' } : n;
+  });
+}
