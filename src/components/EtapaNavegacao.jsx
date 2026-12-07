@@ -2,11 +2,11 @@ import React from "react";
 import { Check } from "lucide-react";
 import { ETAPAS } from "@/lib/modelo";
 
-export default function EtapaNavegacao({ progresso, etapaAtual, etapasValidadas = {}, onSelecionar }) {
+export default function EtapaNavegacao({ etapas = ETAPAS, progresso, etapaAtual, etapasValidadas = {}, onSelecionar }) {
   return (
     <nav className="flex gap-1 overflow-x-auto pb-1 lg:sticky lg:top-24 lg:flex-col lg:overflow-visible lg:pb-0">
-      {ETAPAS.map((etapa, i) => {
-        const info = progresso[i] || { pct: 0 };
+      {etapas.map((etapa) => {
+        const info = progresso.find((p) => p.id === etapa.id) || { pct: 0 };
         const ativa = etapaAtual === etapa.id;
         const validada = Boolean(etapasValidadas[etapa.id]);
         return (
