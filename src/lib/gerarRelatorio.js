@@ -8,18 +8,17 @@ import {
   formatarMoeda,
 } from "@/lib/modelo";
 
-export
 
-const esc = (v) =>
+export const esc = (v) =>
   String(v ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
-const textoOuTraco = (v) => (v && String(v).trim() ? esc(v) : '<span class="vazio">Não informado.</span>');
+export const textoOuTraco = (v) => (v && String(v).trim() ? esc(v) : '<span class="vazio">Não informado.</span>');
 
-const paragrafos = (v) =>
+export const paragrafos = (v) =>
   String(v || "")
     .split(/\n{2,}/)
     .filter((p) => p.trim())
@@ -78,7 +77,7 @@ function tabelaPlanilha(itens = []) {
   </table>`;
 }
 
-const ESTILO = `
+export const ESTILO = `
   @page { size: A4; margin: 18mm 16mm; }
   * { box-sizing: border-box; }
   body { font-family: 'IBM Plex Sans', Arial, Helvetica, sans-serif; color: #1a1f2b; font-size: 11.5pt; line-height: 1.55; margin: 0; padding: 32px 40px 56px; background: #fff; }
