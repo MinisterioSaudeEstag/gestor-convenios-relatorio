@@ -8,6 +8,8 @@ import {
   formatarMoeda,
 } from "@/lib/modelo";
 
+export
+
 const esc = (v) =>
   String(v ?? "")
     .replace(/&/g, "&amp;")
