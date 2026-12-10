@@ -72,13 +72,12 @@ export default function Home() {
     <div className="rise space-y-8">
       <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="label-eyebrow">Divisão de Convênios (NeonDB)</p>
           <h1 className="mt-2 text-[26px] font-semibold leading-[1.15] tracking-[-0.02em] sm:text-[32px]">
             Relatório de Acompanhamento
-            <span className="block text-primary">Físico / Financeiro</span>
+            <span className="block text-primary">Físico / Financeiro e Técnico Físico</span>
           </h1>
           <p className="mt-2 max-w-xl text-[13.5px] leading-relaxed text-muted-foreground">
-            Preencha as 8 etapas do modelo, anexe os documentos e gere o relatório final integrado ao banco de dados.
+            Sistema feito para auxiliar a construção de relatórios físicos financeiros e técnicos físicos
           </p>
         </div>
         <button
