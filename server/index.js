@@ -24,6 +24,7 @@ import {
   atualizarSugestaoBody,
   analisarBody,
 } from './schemas/index.js';
+import { ESPECIFICACAO_TECNICO } from './ia/especificacaoTecnico.js';
 
 const { Pool } = pkg;
 const app = express();
@@ -318,6 +319,10 @@ app.post(
     const { id } = req.params;
     const { etapa, documentosIds, camposEtapa } = req.body;
 
+    const etapaTecnica = etapa.startsWith('tecnico_') ? etapa.slice('tecnico_'.length) : null;
+    const espec = etapaTecnica ? ESPECIFICACAO_TECNICO[etapaTecnica] : null;
+      if (etapaTecnica && !espec) throw AppError.badRequest('Etapa inválida para o Relatório Técnico Físico.');
+
     if (!env.GEMINI_API_KEY) {
       throw new AppError('Serviço de IA não configurado no servidor.', 503, {
         code: 'AI_NOT_CONFIGURED',
@@ -343,14 +348,15 @@ app.post(
       mime,
     }));
 
-    const chavesEsperadas =
-      camposEtapa.length > 0 ? camposEtapa : etapa === 'dados' ? CHAVES_DADOS : [];
+    const chavesEsperadas = espec
+      ? espec.chaves
+      : camposEtapa.length > 0 ? camposEtapa : etapa === 'dados' ? CHAVES_DADOS : [];
 
     const parts = [
       {
         text: `
 Você é um analista técnico especializado em convênios e transferências voluntárias do Ministério da Saúde (TransfereGov / SEI).
-Sua tarefa é analisar o convênio e os documentos selecionados para sugerir valores precisos para preencher a etapa "${etapa}" do Relatório de Acompanhamento Físico/Financeiro.
+Sua tarefa é analisar o convênio e os documentos selecionados para sugerir valores precisos para preencher a etapa "${espec ? espec.titulo : etapa}" do Relatório de Acompanhamento ${espec ? 'Técnico Físico' : 'Físico/Financeiro'}.
 
 Dados atuais do convênio no banco:
 ${JSON.stringify(convenio, null, 2)}
@@ -359,6 +365,7 @@ Documentos selecionados:
 ${JSON.stringify(metadadosDocs, null, 2)}
 
 ${chavesEsperadas.length ? `Chaves esperadas dentro de "campos": ${JSON.stringify(chavesEsperadas)}` : ''}
+${espec ? espec.instrucoes : ''}
 
 Regras obrigatórias:
 1. Retorne APENAS um JSON válido com esta estrutura:

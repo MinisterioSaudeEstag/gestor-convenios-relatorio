@@ -5,6 +5,7 @@ import { useAuth } from "@/lib/AuthContext";
 import EtapaNavegacao from "@/components/EtapaNavegacao";
 import DocumentosPanel from "@/components/DocumentosPanel";
 import AnaliseIAPanel from "@/components/AnaliseIAPanel";
+import AnaliseIATecnicoPanel from "@/components/AnaliseIATecnicoPanel";
 import SeletorModelo from "@/components/SeletorModelo";
 import EtapaDados from "@/components/etapas/EtapaDados";
 import EtapaQuestionario from "@/components/etapas/EtapaQuestionario";
@@ -327,9 +328,16 @@ export default function ConvenioDetalhe() {
           </div>
 
           <aside className="space-y-4">
-            {!tecnico ? (
+            {tecnico ? (
+              <AnaliseIATecnicoPanel
+                convenio={convenio}
+                etapa={meta.id}
+                documentos={documentos}
+                onAplicar={(top, tec) => aplicar({ ...top, tecnico: tec })}
+              />
+            ) : (
               <AnaliseIAPanel convenio={convenio} etapa={etapa} documentos={documentos} onAplicarPatch={alterar} />
-            ) : null}
+            )}
             <DocumentosPanel convenioId={id} documentos={documentos} onAtualizar={carregarDocs} />
           </aside>
         </div>
