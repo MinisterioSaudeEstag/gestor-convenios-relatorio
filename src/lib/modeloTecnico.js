@@ -435,8 +435,12 @@ export function calcularProgressoTecnico(convenio) {
   v.documentacao = pctDe(docsObrig.filter((d) => conferidos.includes(d.id)).length, docsObrig.length);
 
   const concl = secaoTecnico(c, "conclusao");
+  const recomendacaoOk =
+    temValor(concl.recomendacoes) &&
+    (temValor(concl.constatacoes) || String(concl.recomendacoes).trim() !== TEXTO_RECOMENDACAO_SCNES);
   v.conclusao = pctDe(
-    [concl.execucao_fisica, concl.execucao_financeira, concl.constatacoes, concl.recomendacoes].filter(temValor).length,
+    [concl.execucao_fisica, concl.execucao_financeira, concl.constatacoes].filter(temValor).length +
+      (recomendacaoOk ? 1 : 0),
     4
   );
 
