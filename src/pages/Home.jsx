@@ -1,23 +1,50 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Loader2, Plus, Search, SlidersHorizontal } from "lucide-react";
-import ConvenioCard from "@/components/ConvenioCard";
+import ConvenioCardRelatorios from "@/components/ConvenioCardRelatorios";
 import NovoConvenioDialog from "@/components/NovoConvenioDialog";
 import { listarConvenios } from "@/services/api";
-import { calcularProgresso, formatarMoeda, progressoGeral } from "@/lib/modelo";
+import { formatarMoeda } from "@/lib/modelo";
+import { LISTA_MODELOS } from "@/lib/modelos";
 
-const FILTROS = [
+const FILTROS_SITUACAO = [
   { value: "todos", label: "Todos" },
   { value: "analise", label: "Em análise" },
   { value: "concluidos", label: "Concluídos" },
 ];
+
+const FILTROS_RELATORIO = [
+  { value: "todos", label: "Todos os relatórios" },
+  ...LISTA_MODELOS.map((m) => ({ value: m.id, label: m.rotulo })),
+];
+
+const CURTO = { fisico_financeiro: "Fís./Fin.", tecnico_fisico: "Téc. Fís." };
+
+const Grupo = ({ opcoes, valor, onChange, icone = false }) => (
+  <div className="flex flex-wrap items-center gap-1 self-start rounded-full border border-border bg-card p-1">
+    {icone ? <SlidersHorizontal className="ml-2 mr-1 h-3.5 w-3.5 text-muted-foreground" /> : null}
+    {opcoes.map((o) => (
+      <button
+        key={o.value}
+        type="button"
+        onClick={() => onChange(o.value)}
+        className={`rounded-full px-3 py-1.5 text-[12px] transition-colors ${
+          valor === o.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+        }`}
+      >
+        {o.label}
+      </button>
+    ))}
+  </div>
+);
 
 export default function Home() {
   const navigate = useNavigate();
   const [convenios, setConvenios] = useState([]);
   const [carregando, setCarregando] = useState(true);
   const [busca, setBusca] = useState("");
-  const [filtro, setFiltro] = useState("todos");
+  const [situacao, setSituacao] = useState("todos");
+  const [relatorio, setRelatorio] = useState("todos");
   const [novoAberto, setNovoAberto] = useState(false);
 
   const carregarDados = async () => {
@@ -36,37 +63,81 @@ export default function Home() {
     carregarDados();
   }, []);
 
+  const resumos = useMemo(
+    () =>
+      convenios.map((convenio) => ({
+        convenio,
+        modelos: LISTA_MODELOS.map((m) => {
+          const etapas = m.calcularProgresso(convenio);
+          const soma = etapas.reduce((acc, e) => acc + e.pct, 0);
+          return {
+            id: m.id,
+            rotulo: m.rotulo,
+            param: m.param,
+            geral: etapas.length ? Math.round(soma / etapas.length) : 0,
+            etapasOk: etapas.filter((e) => e.pct >= 100).length,
+            totalEtapas: m.etapas.length,
+          };
+        }),
+      })),
+    [convenios]
+  );
+
   const lista = useMemo(() => {
     const termo = busca.trim().toLowerCase();
-    return convenios.filter((c) => {
+    return resumos.filter(({ convenio: c, modelos }) => {
       const bateBusca =
         !termo ||
-        [c.numero_convenio, c.convenente, c.objeto, c.municipio]
+        [c.numero_convenio, c.numero, c.convenente, c.entidade, c.objeto, c.municipio]
           .filter(Boolean)
           .some((v) => String(v).toLowerCase().includes(termo));
-      const geral = progressoGeral(c);
-      const bateFiltro =
-        filtro === "todos" ||
-        (filtro === "concluidos" && geral >= 100) ||
-        (filtro === "analise" && geral < 100);
-      return bateBusca && bateFiltro;
+
+      const considerados = relatorio === "todos" ? modelos : modelos.filter((m) => m.id === relatorio);
+      const bateSituacao =
+        situacao === "todos" ||
+        (situacao === "concluidos" && considerados.every((m) => m.geral >= 100)) ||
+        (situacao === "analise" && considerados.some((m) => m.geral < 100));
+      return bateBusca && bateSituacao;
     });
-  }, [convenios, busca, filtro]);
+  }, [resumos, busca, situacao, relatorio]);
 
   const stats = useMemo(() => {
-    const emAnalise = convenios.filter((c) => progressoGeral(c) < 100).length;
-    const etapasConcluidas = convenios.reduce(
-      (acc, c) => acc + calcularProgresso(c).filter((e) => e.pct >= 100).length,
-      0
-    );
+    const emAnalise = resumos.filter((r) => r.modelos.some((m) => m.geral < 100)).length;
     const valorTotal = convenios.reduce((acc, c) => acc + (Number(c.valor_global) || 0), 0);
+
+    const porModelo = LISTA_MODELOS.map((m) => {
+      const itens = resumos.map((r) => r.modelos.find((x) => x.id === m.id));
+      return {
+        id: m.id,
+        analise: itens.filter((x) => x.geral < 100).length,
+        ok: itens.reduce((acc, x) => acc + x.etapasOk, 0),
+        total: itens.length * m.etapas.length,
+      };
+    });
+    const okTotal = porModelo.reduce((a, m) => a + m.ok, 0);
+    const totalGeral = porModelo.reduce((a, m) => a + m.total, 0);
+
     return [
       { label: "Convênios no painel", value: convenios.length },
-      { label: "Em análise", value: emAnalise },
-      { label: "Etapas concluídas", value: `${etapasConcluidas}/${convenios.length * 8 || 0}` },
+      {
+        label: "Em análise",
+        value: emAnalise,
+        detalhe: porModelo.map((m) => `${CURTO[m.id]} ${m.analise}`).join(" · "),
+      },
+      {
+        label: "Etapas concluídas",
+        value: `${okTotal}/${totalGeral}`,
+        detalhe: porModelo.map((m) => `${CURTO[m.id]} ${m.ok}/${m.total}`).join(" · "),
+      },
       { label: "Valor global", value: formatarMoeda(valorTotal) },
     ];
-  }, [convenios]);
+  }, [resumos, convenios]);
+
+  const abrirNovo = (id) => {
+    const modelo = LISTA_MODELOS.find((m) => m.id === relatorio);
+    carregarDados();
+    navigate(`/convenio/${id}${modelo?.param ? `?modelo=${modelo.param}` : ""}`);
+  };
 
   return (
     <div className="rise space-y-8">
@@ -93,16 +164,15 @@ export default function Home() {
       <section className="grid grid-cols-2 divide-border overflow-hidden rounded-[var(--radius)] border border-border bg-card sm:grid-cols-4 sm:divide-x">
         {stats.map((s) => (
           <div key={s.label} className="px-5 py-4">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-              {s.label}
-            </p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">{s.label}</p>
             <p className="num-mono mt-1.5 text-[19px] font-semibold tracking-tight">{s.value}</p>
+            {s.detalhe ? <p className="mt-1 text-[10.5px] text-muted-foreground">{s.detalhe}</p> : null}
           </div>
         ))}
       </section>
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative w-full sm:max-w-[320px]">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative w-full lg:max-w-[320px]">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <input
             value={busca}
@@ -111,22 +181,9 @@ export default function Home() {
             className="h-10 w-full rounded-full border border-border bg-card pl-10 pr-4 text-[13px] outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary/40 focus:ring-4 focus:ring-primary/10"
           />
         </div>
-        <div className="flex items-center gap-1 self-start rounded-full border border-border bg-card p-1">
-          <SlidersHorizontal className="ml-2 mr-1 h-3.5 w-3.5 text-muted-foreground" />
-          {FILTROS.map((f) => (
-            <button
-              key={f.value}
-              type="button"
-              onClick={() => setFiltro(f.value)}
-              className={`rounded-full px-3 py-1.5 text-[12px] transition-colors ${
-                filtro === f.value
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <Grupo opcoes={FILTROS_RELATORIO} valor={relatorio} onChange={setRelatorio} />
+          <Grupo opcoes={FILTROS_SITUACAO} valor={situacao} onChange={setSituacao} icone />
         </div>
       </div>
 
@@ -136,7 +193,9 @@ export default function Home() {
             <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
           </div>
         ) : lista.length ? (
-          lista.map((c) => <ConvenioCard key={c.id} convenio={c} />)
+          lista.map(({ convenio, modelos }) => (
+            <ConvenioCardRelatorios key={convenio.id} convenio={convenio} modelos={modelos} />
+          ))
         ) : (
           <div className="rounded-[var(--radius)] border border-dashed border-border bg-card/60 px-6 py-16 text-center">
             <p className="text-[14px] font-medium">
@@ -144,8 +203,8 @@ export default function Home() {
             </p>
             <p className="mx-auto mt-1 max-w-sm text-[12.5px] leading-relaxed text-muted-foreground">
               {convenios.length
-                ? "Ajuste a busca ou o filtro para localizar o instrumento."
-                : "Cadastre o primeiro convênio para iniciar a análise das 8 etapas."}
+                ? "Ajuste a busca ou os filtros para localizar o instrumento."
+                : "Cadastre o primeiro convênio para iniciar os relatórios: Físico/Financeiro (8 etapas) e Técnico Físico (7 etapas)."}
             </p>
             {!convenios.length ? (
               <button
@@ -161,14 +220,7 @@ export default function Home() {
         )}
       </section>
 
-      <NovoConvenioDialog
-        open={novoAberto}
-        onOpenChange={setNovoAberto}
-        onCriado={(id) => {
-          carregarDados();
-          navigate(`/convenio/${id}`);
-        }}
-      />
+      <NovoConvenioDialog open={novoAberto} onOpenChange={setNovoAberto} onCriado={abrirNovo} />
     </div>
   );
 }
