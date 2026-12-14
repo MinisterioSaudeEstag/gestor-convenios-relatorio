@@ -3,7 +3,9 @@ import { appParams } from "@/lib/app-params";
 import { Button } from "@/components/ui/button";
 import { ShieldCheck, Loader2 } from "lucide-react";
 import AuthLayout from "@/components/AuthLayout";
+import LogoMarca from "@/components/LogoMarca";
 
+const API_BASE = import.meta.env.VITE_API_URL || "";
 const OPERATION_VERBS = { read: "view", create: "create", update: "edit", delete: "delete" };
 const COLLAPSED_DATA_ROWS = 6;
 
@@ -54,7 +56,7 @@ function OperationSummary({ operations }) {
 function ToolSection({ title, children }) {
   return (
     <section>
-      <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground mb-2">{title}</h3>
+      <h3 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</h3>
       <ul className="divide-y divide-border rounded-lg border border-border">{children}</ul>
     </section>
   );
@@ -90,7 +92,7 @@ export default function OAuthConsent() {
         const infoHeaders = {};
         if (appParams.token) infoHeaders.Authorization = "Bearer " + appParams.token;
         const res = await fetch(
-          `/api/apps/${appParams.appId}/mcp/consent-info?handle=${encodeURIComponent(ctx)}`,
+          `${API_BASE}/api/apps/${appParams.appId}/mcp/consent-info?handle=${encodeURIComponent(ctx)}`,
           { credentials: "include", headers: infoHeaders },
         );
         if (!res.ok) {
@@ -99,8 +101,7 @@ export default function OAuthConsent() {
         }
         const data = await res.json();
         if (!data.authenticated) {
-          const returnTo =
-            window.location.pathname + "?ctx=" + encodeURIComponent(ctx);
+          const returnTo = window.location.pathname + "?ctx=" + encodeURIComponent(ctx);
           const encoded = encodeURIComponent(returnTo);
           redirecting = true;
           window.location.href =
@@ -122,7 +123,7 @@ export default function OAuthConsent() {
     try {
       const headers = { "Content-Type": "application/json" };
       if (appParams.token) headers.Authorization = "Bearer " + appParams.token;
-      const res = await fetch(`/api/apps/${appParams.appId}/mcp/authorize-grant`, {
+      const res = await fetch(`${API_BASE}/api/apps/${appParams.appId}/mcp/authorize-grant`, {
         method: "POST",
         credentials: "include",
         headers,
@@ -160,9 +161,12 @@ export default function OAuthConsent() {
   if (checking) {
     return (
       <AuthLayout icon={ShieldCheck} title="Authorize access">
-        <div className="flex items-center justify-center py-6 text-muted-foreground">
-          <Loader2 className="w-5 h-5 mr-2 animate-spin" aria-hidden="true" />
-          Loading…
+        <div className="flex flex-col items-center justify-center gap-3 py-6 text-muted-foreground">
+          <LogoMarca size="md" />
+          <div className="flex items-center">
+            <Loader2 className="mr-2 h-5 w-5 animate-spin" aria-hidden="true" />
+            Loading…
+          </div>
         </div>
       </AuthLayout>
     );
@@ -177,14 +181,18 @@ export default function OAuthConsent() {
         icon={ShieldCheck}
         title={decided === "approve" ? "Access granted" : "Access denied"}
         subtitle={`You can return to ${client} and close this window.`}
-      />
+      >
+        <div className="flex justify-center py-2">
+          <LogoMarca size="md" />
+        </div>
+      </AuthLayout>
     );
   }
 
   if (reconnect) {
     return (
       <AuthLayout icon={ShieldCheck} title="Reconnect required">
-        <div className="p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
+        <div className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
           {reconnect}
         </div>
       </AuthLayout>
@@ -194,7 +202,7 @@ export default function OAuthConsent() {
   if (error && !info) {
     return (
       <AuthLayout icon={ShieldCheck} title="Authorize access">
-        <div className="p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
+        <div className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
           {error}
         </div>
       </AuthLayout>
@@ -210,17 +218,21 @@ export default function OAuthConsent() {
       title="Authorize access"
       subtitle={`${client} wants to access ${appName} on your behalf`}
     >
+      <div className="mb-4 flex justify-center">
+        <LogoMarca size="sm" showText subtitle="Convênios MS · Relatórios" />
+      </div>
+
       {error && (
-        <div className="mb-4 p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
+        <div className="mb-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
           {error}
         </div>
       )}
 
-      <p className="text-sm font-medium text-foreground mb-3">
+      <p className="mb-3 text-sm font-medium text-foreground">
         {tools.length ? `${client} will be able to:` : "No tools requested"}
       </p>
       {tools.length > 0 && (
-        <div className="space-y-4 text-sm mb-6">
+        <div className="mb-6 space-y-4 text-sm">
           {data.length > 0 && (
             <ToolSection title={`Data (${data.length})`}>
               {(showAllData ? data : data.slice(0, COLLAPSED_DATA_ROWS)).map(({ entity, operations }) => (
@@ -265,18 +277,18 @@ export default function OAuthConsent() {
       <div className="flex gap-3">
         <Button
           variant="outline"
-          className="flex-1 h-12 font-medium"
+          className="h-12 flex-1 font-medium"
           disabled={submitting}
           onClick={() => respond("deny")}
         >
           Deny
         </Button>
         <Button
-          className="flex-1 h-12 font-medium"
+          className="h-12 flex-1 font-medium"
           disabled={submitting}
           onClick={() => respond("approve")}
         >
-          {submitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+          {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
           Approve
         </Button>
       </div>

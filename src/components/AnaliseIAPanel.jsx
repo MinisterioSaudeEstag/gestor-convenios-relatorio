@@ -3,6 +3,7 @@ import { Loader2, Sparkles } from "lucide-react";
 import SugestaoIA from "@/components/SugestaoIA";
 import { montarPatch } from "@/lib/ia";
 import { ETAPAS } from "@/lib/modelo";
+import { analisarConvenio, atualizarSugestao, listarSugestoes } from "@/services/api";
 
 export default function AnaliseIAPanel({ convenio, etapa, documentos, onAplicarPatch }) {
   const [ids, setIds] = useState(null);
@@ -17,11 +18,8 @@ export default function AnaliseIAPanel({ convenio, etapa, documentos, onAplicarP
   const carregar = async () => {
     setCarregando(true);
     try {
-      const response = await fetch(`http://localhost:3001/api/convenios/${convenio.id}/sugestoes?etapa=${etapa}`);
-      if (response.ok) {
-        const data = await response.json();
-        setSugestoes(Array.isArray(data) ? data : []);
-      }
+      const data = await listarSugestoes(convenio.id, etapa);
+      setSugestoes(Array.isArray(data) ? data : []);
     } catch (e) {
       console.error("Erro ao carregar sugestões:", e);
       setSugestoes([]);
@@ -49,20 +47,11 @@ export default function AnaliseIAPanel({ convenio, etapa, documentos, onAplicarP
       const etapaAtual = ETAPAS?.find((e) => e.id === etapa);
       const camposEtapa = etapaAtual?.campos?.map((c) => c.chave || c.id || c.name).filter(Boolean) || [];
 
-      const response = await fetch(`http://localhost:3001/api/convenios/${convenio.id}/analisar`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          etapa,
-          documentosIds: selecionados.map((d) => d.id),
-          camposEtapa,
-        }),
+      await analisarConvenio(convenio.id, {
+        etapa,
+        documentosIds: selecionados.map((d) => d.id),
+        camposEtapa,
       });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || "Não foi possível concluir a análise com Gemini.");
-      }
 
       await carregar();
     } catch (e) {
@@ -77,12 +66,8 @@ export default function AnaliseIAPanel({ convenio, etapa, documentos, onAplicarP
     try {
       const patch = montarPatch(convenio, sugestao, chaves, incluirEquipamentos);
       onAplicarPatch(patch);
-      
-      await fetch(`http://localhost:3001/api/sugestoes/${sugestao.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "aplicada" }),
-      });
+
+      await atualizarSugestao(sugestao.id, "aplicada");
       await carregar();
     } catch (e) {
       console.error("Erro ao aplicar sugestão:", e);
@@ -93,11 +78,7 @@ export default function AnaliseIAPanel({ convenio, etapa, documentos, onAplicarP
 
   const descartar = async (sugestao) => {
     try {
-      await fetch(`http://localhost:3001/api/sugestoes/${sugestao.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "descartada" }),
-      });
+      await atualizarSugestao(sugestao.id, "descartada");
       await carregar();
     } catch (e) {
       console.error("Erro ao descartar sugestão:", e);
