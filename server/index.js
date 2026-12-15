@@ -4,8 +4,6 @@ import helmet from 'helmet';
 import pkg from 'pg';
 import bcrypt from 'bcryptjs';
 import { GoogleGenAI } from '@google/genai';
-import { relatorioTecnicoBody } from './schemas/relatorioTecnico.js';
-
 import { env } from './config/env.js';
 import { AppError } from './utils/AppError.js';
 import { authenticate, authorize, signToken } from './middlewares/auth.js';
@@ -146,34 +144,6 @@ app.post('/api/auth/login', authLimiter, validate({ body: loginSchema }), async 
 });
 
 app.use('/api', authenticate);
-
-app.get('/api/convenios/:id/relatorio-tecnico', validate({ params: idParams }), async (req, res) => {
-  const { rows } = await pool.query(
-    'SELECT dados, atualizado_em FROM relatorios_tecnico_fisico WHERE convenio_id = $1',
-    [req.params.id]
-  );
-  res.json(rows[0] ?? { dados: {}, atualizado_em: null });
-});
- 
-app.put(
-  '/api/convenios/:id/relatorio-tecnico',
-  validate({ params: idParams, body: relatorioTecnicoBody }),
-  async (req, res) => {
-    const conv = await pool.query('SELECT id FROM convenios WHERE id = $1', [req.params.id]);
-    if (!conv.rows.length) throw AppError.notFound('Convênio não encontrado.');
- 
-    const { rows } = await pool.query(
-      `INSERT INTO relatorios_tecnico_fisico (convenio_id, dados, atualizado_por)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (convenio_id)
-       DO UPDATE SET dados = EXCLUDED.dados, atualizado_por = EXCLUDED.atualizado_por,
-                     atualizado_em = CURRENT_TIMESTAMP
-       RETURNING dados, atualizado_em`,
-      [req.params.id, JSON.stringify(req.body.dados), req.user.id]
-    );
-    res.json(rows[0]);
-  }
-);
 
 app.get('/api/auth/me', async (req, res) => {
   const { rows } = await pool.query('SELECT id, email, nome, role FROM usuarios WHERE id = $1', [
@@ -402,38 +372,44 @@ Regras obrigatórias:
       }
     }
 
-    const modelo = env.GEMINI_MODEL;
-    const maxTentativas = 3;
+    const modelos = [env.GEMINI_MODEL, env.GEMINI_FALLBACK_MODEL].filter(Boolean);
+    const maxTentativas = 2; 
     let response;
+    let ultimoErro;
 
-    for (let tentativa = 1; tentativa <= maxTentativas; tentativa++) {
-      try {
-        response = await getAI().models.generateContent({
-          model: modelo,
-          contents: parts,
-          config: { responseMimeType: 'application/json', temperature: 0.2 },
-        });
-        break;
-      } catch (apiErr) {
-        const status = apiErr?.status || apiErr?.code;
-        const temporario = status === 503 || status === 429;
-
-        if (!temporario) throw apiErr;
-
-        if (tentativa === maxTentativas) {
-          throw new AppError(
-            'O modelo do Gemini está com alta demanda. Tente novamente em instantes.',
-            503,
-            { code: 'AI_BUSY' }
+    tentativas: for (const modelo of modelos) {
+      for (let tentativa = 1; tentativa <= maxTentativas; tentativa++) {
+        try {
+          response = await getAI().models.generateContent({
+            model: modelo,
+            contents: parts,
+            config: { responseMimeType: 'application/json', temperature: 0.2 },
+          });
+          break tentativas;
+        } catch (apiErr) {
+          const status = apiErr?.status || apiErr?.code;
+          console.warn(
+            `Gemini retornou ${status} no modelo "${modelo}" (tentativa ${tentativa}/${maxTentativas}): ${apiErr?.message}`
           );
+          if (status !== 503 && status !== 429) throw apiErr;
+          ultimoErro = apiErr;
+          if (tentativa < maxTentativas) await sleep(tentativa * 2000 + Math.floor(Math.random() * 500));
         }
-
-        const esperaMs = tentativa * 2000 + Math.floor(Math.random() * 500);
-        console.warn(
-          `Gemini retornou ${status} no modelo "${modelo}" (tentativa ${tentativa}/${maxTentativas}). Aguardando ${esperaMs}ms...`
-        );
-        await sleep(esperaMs);
       }
+    }
+
+    if (!response) {
+      const status = ultimoErro?.status || ultimoErro?.code;
+      if (status === 429) {
+        throw new AppError(
+          'Limite de uso da API do Gemini atingido. Aguarde alguns minutos ou verifique a cota da chave.',
+          429,
+          { code: 'AI_QUOTA' }
+        );
+      }
+      throw new AppError('O modelo do Gemini está com alta demanda. Tente novamente em instantes.', 503, {
+        code: 'AI_BUSY',
+      });
     }
 
     let parsed;

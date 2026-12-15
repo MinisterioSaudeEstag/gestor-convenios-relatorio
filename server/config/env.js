@@ -18,7 +18,7 @@ const schema = z.object({
   ALLOWED_EMAIL_DOMAINS: lista, 
   BODY_LIMIT: z.string().default('4mb'),
   GEMINI_API_KEY: z.string().optional(), 
-  GEMINI_MODEL: z.string().default('gemini-3.8-flash'),
+  GEMINI_MODEL: z.string().default('gemini-3.8-flash'), GEMINI_FALLBACK_MODEL: z.string().optional(),
 });
 
 const parsed = schema.safeParse(process.env);
