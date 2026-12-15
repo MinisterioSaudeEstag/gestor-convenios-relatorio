@@ -1,6 +1,9 @@
 import React, { useRef, useState } from "react";
 import { ExternalLink, FileText, Loader2, Paperclip, Trash2 } from "lucide-react";
-import { enviarDocumento } from "@/services/api";
+import { enviarDocumento, excluirDocumento } from "@/services/api";
+import { TIPOS_DOCUMENTO_TECNICO } from "@/lib/modeloTecnico";
+
+const LIMITE_BYTES = 2.8 * 1024 * 1024;
 
 const formatarTamanho = (bytes) => {
   const n = Number(bytes) || 0;
@@ -8,6 +11,8 @@ const formatarTamanho = (bytes) => {
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 };
+
+const rotuloTipo = (tipo) => TIPOS_DOCUMENTO_TECNICO.find((t) => t.value === tipo)?.label || "";
 
 const lerArquivoComoDataUrl = (file) =>
   new Promise((resolve, reject) => {
@@ -20,6 +25,7 @@ const lerArquivoComoDataUrl = (file) =>
 export default function DocumentosPanel({ convenioId, documentos = [], onAtualizar }) {
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState("");
+  const [tipo, setTipo] = useState("outro");
   const inputRef = useRef(null);
 
   const enviar = async (file) => {
@@ -27,26 +33,24 @@ export default function DocumentosPanel({ convenioId, documentos = [], onAtualiz
     setEnviando(true);
     setErro("");
     try {
-      if (file.size > 10 * 1024 * 1024) {
-        setErro("Arquivo muito grande para análise direta (máx. 10 MB).");
+      if (file.size > LIMITE_BYTES) {
+        setErro(`Arquivo muito grande (${formatarTamanho(file.size)}). O limite atual é de 2,8 MB por documento.`);
         return;
       }
 
       const dataUrl = await lerArquivoComoDataUrl(file);
 
-      const payload = {
+      await enviarDocumento({
         convenio_id: convenioId,
         nome: file.name,
-        tipo: "geral",
+        tipo, 
         file_uri: dataUrl,
         mime: file.type || "application/octet-stream",
         tamanho: file.size,
-      };
-
-      await enviarDocumento(payload);
+      });
       if (onAtualizar) onAtualizar();
     } catch (e) {
-      setErro("Não foi possível salvar o documento. Tente novamente.");
+      setErro(e.message || "Não foi possível salvar o documento. Tente novamente.");
     } finally {
       setEnviando(false);
       if (inputRef.current) inputRef.current.value = "";
@@ -81,14 +85,10 @@ export default function DocumentosPanel({ convenioId, documentos = [], onAtualiz
   const excluir = async (doc) => {
     if (!window.confirm(`Deseja remover o documento "${doc.nome}"?`)) return;
     try {
-      const res = await fetch(`http://localhost:3001/api/documentos/${doc.id}`, {
-        method: "DELETE",
-      });
-      if (res.ok && onAtualizar) {
-        onAtualizar();
-      }
+      await excluirDocumento(doc.id);
+      if (onAtualizar) onAtualizar();
     } catch (e) {
-      setErro("Não foi possível excluir o documento.");
+      setErro(e.message || "Não foi possível excluir o documento.");
     }
   };
 
@@ -103,9 +103,24 @@ export default function DocumentosPanel({ convenioId, documentos = [], onAtualiz
       </div>
 
       <div className="space-y-2 border-b border-border px-4 py-3">
+        <label className="block">
+          <span className="mb-1 block text-[10.5px] font-medium text-muted-foreground">Tipo do documento</span>
+          <select
+            value={tipo}
+            onChange={(e) => setTipo(e.target.value)}
+            disabled={enviando}
+            className="w-full rounded-md border border-border bg-card px-2 py-1.5 text-[12px] outline-none focus:border-primary/40 focus:ring-4 focus:ring-primary/10"
+          >
+            {TIPOS_DOCUMENTO_TECNICO.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-border px-3 py-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary">
           {enviando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />}
-          {enviando ? "Enviando arquivo…" : "Anexar qualquer documento"}
+          {enviando ? "Enviando arquivo…" : "Anexar documento"}
           <input
             ref={inputRef}
             type="file"
@@ -115,7 +130,7 @@ export default function DocumentosPanel({ convenioId, documentos = [], onAtualiz
           />
         </label>
         <p className="text-[10.5px] leading-relaxed text-muted-foreground/80">
-          Envie relatórios, notas ou extratos. A IA lerá o conteúdo para cruzar com as etapas.
+          Envie relatórios, notas ou extratos (até 2,8 MB). A IA lerá o conteúdo para cruzar com as etapas.
         </p>
         {erro ? <p className="text-[11px] text-destructive">{erro}</p> : null}
       </div>
@@ -130,7 +145,9 @@ export default function DocumentosPanel({ convenioId, documentos = [], onAtualiz
                   {doc.nome}
                 </p>
                 <p className="truncate text-[10.5px] text-muted-foreground">
-                  {doc.tamanho ? formatarTamanho(doc.tamanho) : "Arquivo anexado"}
+                  {[rotuloTipo(doc.tipo), doc.tamanho ? formatarTamanho(doc.tamanho) : "Arquivo anexado"]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
@@ -154,9 +171,7 @@ export default function DocumentosPanel({ convenioId, documentos = [], onAtualiz
             </div>
           ))
         ) : (
-          <p className="px-4 py-6 text-center text-[11.5px] text-muted-foreground">
-            Nenhum documento anexado.
-          </p>
+          <p className="px-4 py-6 text-center text-[11.5px] text-muted-foreground">Nenhum documento anexado.</p>
         )}
       </div>
     </section>
