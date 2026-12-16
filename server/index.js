@@ -72,7 +72,7 @@ const DUMMY_HASH = bcrypt.hashSync('senha-falsa-para-tempo-constante', 10);
 const publicUser = (u) => ({ id: u.id, email: u.email, full_name: u.nome, role: u.role });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-app.set('trust proxy', 1); 
+app.set('trust proxy', 1);
 app.use(helmet());
 app.use(
   cors((req, cb) => {
@@ -291,7 +291,7 @@ app.post(
 
     const etapaTecnica = etapa.startsWith('tecnico_') ? etapa.slice('tecnico_'.length) : null;
     const espec = etapaTecnica ? ESPECIFICACAO_TECNICO[etapaTecnica] : null;
-      if (etapaTecnica && !espec) throw AppError.badRequest('Etapa inválida para o Relatório Técnico Físico.');
+    if (etapaTecnica && !espec) throw AppError.badRequest('Etapa inválida para o Relatório Técnico Físico.');
 
     if (!env.GEMINI_API_KEY) {
       throw new AppError('Serviço de IA não configurado no servidor.', 503, {
@@ -372,8 +372,13 @@ Regras obrigatórias:
       }
     }
 
-    const modelos = [env.GEMINI_MODEL, env.GEMINI_FALLBACK_MODEL].filter(Boolean);
-    const maxTentativas = 2; 
+    const modelos = [env.GEMINI_MODEL, env.GEMINI_FALLBACK_MODEL].filter((m) => m && /^[\w./-]+$/.test(m));
+    if (!modelos.length) {
+      throw new AppError('GEMINI_MODEL inválido ou vazio. Informe só o nome do modelo, sem espaços.', 503, {
+        code: 'AI_MODEL_INVALID',
+      });
+    }
+    const maxTentativas = 2;
     let response;
     let ultimoErro;
 
