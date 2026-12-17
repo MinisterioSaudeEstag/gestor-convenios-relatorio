@@ -8,9 +8,15 @@ import {
   CAMPOS_DADOS_TECNICO_EXTRA,
   analisarPlanilha,
   gerarIntroTecnica,
+  secaoTecnico,
   tecnicoDe,
 } from "@/lib/modeloTecnico";
-import { mesclarPlanilha, paraItensDoSistema } from "@/utils/planilhaEquipamentos";
+import {
+  cabecalhoParaConvenio,
+  mesclarPlanilha,
+  padFisicoDaPlanilha,
+  paraItensDoSistema,
+} from "@/utils/planilhaEquipamentos";
 
 const TH = "px-2.5 py-2 text-left font-semibold";
 
@@ -29,7 +35,20 @@ export default function EtapaDadosTecnico({ convenio, onChange, onChangeTecnico 
       )
     )
       return;
-    onChange({ planilha: mesclarPlanilha(atuais, paraItensDoSistema(r.itens)) });
+    onChange({
+      planilha: mesclarPlanilha(atuais, paraItensDoSistema(r.itens)),
+      ...cabecalhoParaConvenio(r.cabecalho, convenio),
+    });
+
+    const pad = padFisicoDaPlanilha(r.itens);
+    if (Object.keys(pad).length) {
+      const s = secaoTecnico(convenio, "pad_fisico");
+      const itens = { ...(s.itens || {}) };
+      Object.entries(pad).forEach(([chave, dados]) => {
+        itens[chave] = { ...(itens[chave] || {}), ...dados };
+      });
+      onChangeTecnico({ pad_fisico: { ...s, itens } });
+    }
   };
 
   return (
@@ -103,7 +122,12 @@ export default function EtapaDadosTecnico({ convenio, onChange, onChangeTecnico 
           do relatório Físico/Financeiro.
         </p>
         <div className="mt-4 space-y-5">
-          <UploadPlanilha planilhaAtual={null} valorGlobal={convenio.valor_global} onImportar={importar} />
+          <UploadPlanilha
+            planilhaAtual={null}
+            valorGlobal={convenio.valor_global}
+            numeroConvenio={convenio.numero || convenio.numero_convenio}
+            onImportar={importar}
+          />
           <PlanilhaEquipamentos itens={convenio.planilha || []} onChange={(planilha) => onChange({ planilha })} />
         </div>
       </section>

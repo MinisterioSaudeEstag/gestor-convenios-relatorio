@@ -1,4 +1,5 @@
 import React from "react";
+import InputMoeda from "@/components/InputMoeda";
 
 const BASE =
   "w-full rounded-lg border border-border bg-card px-3 py-2 text-[13px] text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-primary/40 focus:ring-4 focus:ring-primary/10 disabled:opacity-60";
@@ -31,21 +32,13 @@ export default function Campo({
     }
     if (tipo === "moeda") {
       return (
-        <div className="relative">
-          <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-[11px] text-muted-foreground">
-            R$
-          </span>
-          <input
-            id={id}
-            type="number"
-            step="0.01"
-            min="0"
-            value={valor ?? ""}
-            placeholder={placeholder || "0,00"}
-            onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
-            className={`${BASE} num-mono pl-9`}
-          />
-        </div>
+        <InputMoeda
+          id={id}
+          valor={valor}
+          onChange={onChange}
+          placeholder={placeholder || "R$ 0,00"}
+          className={`${BASE} num-mono`}
+        />
       );
     }
     if (tipo === "numero") {

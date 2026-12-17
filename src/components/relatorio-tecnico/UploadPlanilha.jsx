@@ -1,9 +1,32 @@
 import React, { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { UploadCloud, FileSpreadsheet, AlertTriangle, XCircle, CheckCircle2, Loader2, Download } from "lucide-react";
-import { lerPlanilhaEquipamentos, baixarModeloPlanilha, brl, pct } from "@/utils/planilhaEquipamentos";
+import { UploadCloud, FileSpreadsheet, AlertTriangle, XCircle, Info, CheckCircle2, Loader2, Download } from "lucide-react";
+import { lerPlanilhaEquipamentos, brl, pct } from "@/utils/planilhaEquipamentos";
 
-export default function UploadPlanilha({ planilhaAtual, valorGlobal, onImportar }) {
+const ROTULOS_CABECALHO = {
+  numero: "Nº do convênio",
+  entidade: "Convenente",
+  cnpj: "CNPJ",
+  vigencia_fim: "Fim da vigência",
+  valor_global: "Valor global",
+  responsavel: "Responsável",
+};
+
+const mostrarCabecalho = (k, v) => {
+  if (k === "valor_global") return brl(v);
+  if (k === "vigencia_fim") return String(v).split("-").reverse().join("/");
+  return String(v);
+};
+
+const semEspaco = (s) => String(s || "").replace(/\s+/g, "").toLowerCase();
+
+const ESTILO_ALERTA = {
+  erro: "border-red-200 bg-red-50 text-red-700",
+  aviso: "border-amber-200 bg-amber-50 text-amber-800",
+  info: "border-sky-200 bg-sky-50 text-sky-800",
+};
+
+export default function UploadPlanilha({ planilhaAtual, valorGlobal, numeroConvenio, onImportar }) {
   const inputRef = useRef(null);
   const [arrastando, setArrastando] = useState(false);
   const [lendo, setLendo] = useState(false);
@@ -24,6 +47,12 @@ export default function UploadPlanilha({ planilhaAtual, valorGlobal, onImportar 
           mensagem: `Valor total da planilha (${brl(r.resumo.valorTotal)}) difere do valor global do convênio (${brl(Number(valorGlobal))}).`,
         });
       }
+      if (r.cabecalho?.numero && numeroConvenio && semEspaco(r.cabecalho.numero) !== semEspaco(numeroConvenio)) {
+        extra.push({
+          nivel: "aviso",
+          mensagem: `O número do convênio na planilha (${r.cabecalho.numero}) é diferente do cadastrado (${numeroConvenio}). Confira se é o arquivo certo.`,
+        });
+      }
       setPrevia({ ...r, alertas: [...r.alertas, ...extra] });
     } catch (e) {
       setErro(e.message || "Falha ao ler a planilha.");
@@ -37,6 +66,8 @@ export default function UploadPlanilha({ planilhaAtual, valorGlobal, onImportar 
     onImportar(previa);
     setPrevia(null);
   }
+
+  const cabecalho = previa?.cabecalho ? Object.entries(previa.cabecalho) : [];
 
   return (
     <div className="space-y-4">
@@ -65,9 +96,13 @@ export default function UploadPlanilha({ planilhaAtual, valorGlobal, onImportar 
         <input ref={inputRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => processar(e.target.files?.[0])} />
       </div>
 
-      <button type="button" onClick={baixarModeloPlanilha} className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline">
-        <Download className="h-3.5 w-3.5" /> Baixar planilha-modelo
-      </button>
+      <a
+        href="/modelo_planilha_equipamentos.xlsx"
+        download="Anexo_I_Planilha_de_Equipamentos.xlsx"
+        className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+      >
+        <Download className="h-3.5 w-3.5" /> Baixar planilha-modelo (Anexo I)
+      </a>
 
       {erro && <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700">{erro}</div>}
 
@@ -82,14 +117,11 @@ export default function UploadPlanilha({ planilhaAtual, valorGlobal, onImportar 
           {previa.alertas.length > 0 && (
             <ul className="space-y-1.5">
               {previa.alertas.map((a, i) => (
-                <li
-                  key={i}
-                  className={`flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
-                    a.nivel === "erro" ? "border-red-200 bg-red-50 text-red-700" : "border-amber-200 bg-amber-50 text-amber-800"
-                  }`}
-                >
+                <li key={i} className={`flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-xs ${ESTILO_ALERTA[a.nivel] || ESTILO_ALERTA.aviso}`}>
                   {a.nivel === "erro" ? (
                     <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  ) : a.nivel === "info" ? (
+                    <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   ) : (
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   )}
@@ -97,6 +129,22 @@ export default function UploadPlanilha({ planilhaAtual, valorGlobal, onImportar 
                 </li>
               ))}
             </ul>
+          )}
+
+          {cabecalho.length > 0 && (
+            <div className="rounded-md border border-border bg-muted/30 px-3 py-2">
+              <p className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Dados do cabeçalho reconhecidos (só preenchem campos vazios do convênio)
+              </p>
+              <dl className="mt-1.5 grid gap-x-4 gap-y-0.5 text-xs sm:grid-cols-2">
+                {cabecalho.map(([k, v]) => (
+                  <div key={k} className="flex gap-1.5">
+                    <dt className="text-muted-foreground">{ROTULOS_CABECALHO[k] || k}:</dt>
+                    <dd className="truncate font-medium">{mostrarCabecalho(k, v)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
           )}
 
           {previa.resumo && (

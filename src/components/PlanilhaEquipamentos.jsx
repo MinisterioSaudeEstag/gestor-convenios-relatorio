@@ -1,12 +1,15 @@
 import React from "react";
 import { Plus, Trash2 } from "lucide-react";
+import InputMoeda from "@/components/InputMoeda";
 import { formatarMoeda } from "@/lib/modelo";
 
 const linha = "w-full rounded-md border border-border bg-card px-2 py-1.5 text-[12px] outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-primary/40 focus:ring-4 focus:ring-primary/10";
 
+const ROTULO = "mb-1 block text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground";
+
 const ItemNumerico = ({ label, valor, onChange }) => (
   <label className="block">
-    <span className="mb-1 block text-[10px] font-medium uppercase tracking-[0.08em] text-muted-foreground">{label}</span>
+    <span className={ROTULO}>{label}</span>
     <input
       type="number"
       step="0.01"
@@ -15,6 +18,13 @@ const ItemNumerico = ({ label, valor, onChange }) => (
       onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
       className={`${linha} num-mono`}
     />
+  </label>
+);
+
+const ItemMoeda = ({ label, valor, onChange }) => (
+  <label className="block">
+    <span className={ROTULO}>{label}</span>
+    <InputMoeda valor={valor} onChange={onChange} className={`${linha} num-mono`} />
   </label>
 );
 
@@ -70,7 +80,7 @@ export default function PlanilhaEquipamentos({ itens = [], onChange }) {
                 valor={item.quantidade_aprovada}
                 onChange={(v) => atualizar(i, "quantidade_aprovada", v)}
               />
-              <ItemNumerico
+              <ItemMoeda
                 label="Valor unit. aprov."
                 valor={item.valor_unitario_aprovado}
                 onChange={(v) => atualizar(i, "valor_unitario_aprovado", v)}
@@ -80,7 +90,7 @@ export default function PlanilhaEquipamentos({ itens = [], onChange }) {
                 valor={item.quantidade_adquirida}
                 onChange={(v) => atualizar(i, "quantidade_adquirida", v)}
               />
-              <ItemNumerico
+              <ItemMoeda
                 label="Valor unit. adquir."
                 valor={item.valor_unitario_adquirido}
                 onChange={(v) => atualizar(i, "valor_unitario_adquirido", v)}
